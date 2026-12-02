@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <linux/loop.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -194,6 +195,83 @@ static char *ns_name[256] = {
 	['u'] = "uts",
 };
 
+static int mount_flags(char *flags_s)
+{
+	unsigned long flags = MS_RDONLY | MS_NOSUID | MS_NOEXEC | MS_NODEV | MS_NOATIME;
+	int i;
+	for (i = 0; flags_s[i]; i++) {
+		switch (flags_s[i]) {
+		case 's':
+			flags &= ~MS_NOSUID;
+			break;
+		case 'd':
+			flags &= ~MS_NODEV;
+			break;
+		case 'x':
+			flags &= ~MS_NOEXEC;
+			break;
+		case 'a':
+			flags &= ~MS_NOATIME;
+			break;
+		case 'w':
+			flags &= ~MS_RDONLY;
+			break;
+		case 'r':
+			flags |= MS_RELATIME;
+			break;
+		case 'h':
+			flags |= MS_SYNCHRONOUS;
+			break;
+		case 'b':
+			flags |= MS_BIND;
+			break;
+		}
+	}
+	return flags;
+}
+
+static void mount_loop(char *src, char *dst, char *fs, int flags, char *opts)
+{
+	char loop[32];
+	int cfd, lfd, fd;
+	int loopidx;
+	struct loop_info info = {0};
+	info.lo_flags = LO_FLAGS_AUTOCLEAR;
+	if ((cfd = open("/dev/loop-control", O_RDWR)) < 0)
+		die("failed to open /dev/loop-control");
+	if ((loopidx = ioctl(cfd, LOOP_CTL_GET_FREE)) < 0)
+		die("failed to find a free loopback index");
+	close(cfd);
+	if ((fd = open(src, (flags & MS_RDONLY) ? O_RDWR : O_RDONLY)) < 0)
+		die("failed to open %s", src);
+	snprintf(loop, sizeof(loop), "/dev/loop%d", loopidx);
+	if ((lfd = open(loop, (flags & MS_RDONLY) ? O_RDWR : O_RDONLY)) < 0)
+		die("failed to open %s", loop);
+	if ((ioctl(lfd, LOOP_SET_FD, fd)) < 0)
+		die("failed to set up loop device");
+	if (ioctl(lfd, LOOP_SET_STATUS, &info) < 0)
+		die("failed to set loop autoclear flag");
+	if (mount(loop, dst, fs, flags, opts) < 0)
+		die("failed to mount %s", src);
+	close(lfd);
+	close(fd);
+}
+
+static void mount_full(char *src, char *dst, char *type, char *flags_s, char *opts)
+{
+	unsigned long flags = mount_flags(flags_s ? flags_s : "") | (type ? 0 : MS_BIND);
+	int o_loop = flags_s && !!strchr(flags_s, 'L');
+	int o_mkdir = flags_s && !!strchr(flags_s, 'M');
+	if (o_mkdir)
+		mkdir(dst, 0755);
+	if (o_loop) {
+		mount_loop(src, dst, type, flags, opts);
+		return;
+	}
+	if (mount(src, dst, type ? type : "", flags, opts) < 0)
+		die("failed to mount %s", dst);
+}
+
 static int cell_pid;
 
 static void sigredirect(int n)
@@ -205,11 +283,9 @@ static void sigredirect(int n)
 int main(int argc, char *argv[])
 {
 	char *init_base[4] = {"/bin/sh"};
-	char *base = NULL;
-	char *base_dirs[4] = {NULL};
+	char *base[4] = {NULL};
 	char **init = init_base;
-	char *mnt[NMNT][4];
-	int mnt_rw[NMNT];
+	char *mnt[NMNT][5];
 	char *devcp[NMNT];
 	char *netns = NULL;
 	int mnt_n = 0;
@@ -235,13 +311,11 @@ int main(int argc, char *argv[])
 	int enter_n = 0;
 	char *cln_list = "cimptu";
 	unsigned long cln_flags = 0;
-	unsigned long romnt_flags = MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOATIME;
-	unsigned long rwmnt_flags = MS_BIND | MS_NOSUID | MS_NODEV | MS_NOATIME;
 	unsigned long cap = 0, caparg;
-	unsigned long base_flags = romnt_flags;
 	int i;
 	for (i = 1; i < argc && argv[i][0] == '-'; i++) {
-		switch (argv[i][1]) {
+		int o = argv[i][1];
+		switch (o) {
 		case 'n':
 			netns = argv[i] + 2;
 			break;
@@ -257,21 +331,17 @@ int main(int argc, char *argv[])
 		case 'G':
 			gmap = argv[i][2] ? argv[i] + 2 : argv[++i];
 			break;
-		case 'R':
-			base_flags &= ~MS_RDONLY;
-			base = argv[i][2] ? argv[i] + 2 : argv[++i];
-			csplit(base_dirs, 3, base, ':');
-			break;
 		case 'r':
-			base = argv[i][2] ? argv[i] + 2 : argv[++i];
-			csplit(base_dirs, 3, base, ':');
+		case 'R':
+			csplit(base, 3, argv[i][2] ? argv[i] + 2 : argv[++i], ':');
+			base[1] = base[1] ? base[1] : (o == 'R' ? "xw" : "x");
 			break;
 		case 'm':
 		case 'M':
 			if (mnt_n == NMNT)
 				die_nosys("reached -m limit");
-			mnt_rw[mnt_n] = argv[i][0] == 'M';
-			csplit(mnt[mnt_n], 2, argv[i][2] ? argv[i] + 2 : argv[++i], ':');
+			csplit(mnt[mnt_n], 5, argv[i][2] ? argv[i] + 2 : argv[++i], ':');
+			mnt[mnt_n][3] = mnt[mnt_n][3] ? mnt[mnt_n][3] : (o == 'M' ? "w" : "");
 			mnt_n++;
 			break;
 		case 'l':
@@ -347,8 +417,10 @@ int main(int argc, char *argv[])
 	if (argc < 2) {
 		printf("Usage: %s [options] init\n\n", argv[0]);
 		printf("Options:\n");
-		printf("  -r root        root directory (ro -r, rw -R, overlay root:lower:work)\n");
-		printf("  -m src:dst     mount a file/directory, e.g. -m/mnt/foe:foe (ro -m, rw -M)\n");
+		printf("  -r root[:flags]\n");
+		printf("                 root directory (ro -r, rw -R)\n");
+		printf("  -m src:dst[:type:flags:opts]\n");
+		printf("                 mount a file/directory, e.g. -m/mnt/foe:foe (ro -m, rw -M)\n");
 		printf("  -u pid         process uid (%d)\n", uid);
 		printf("  -g gid         process gid (%d)\n", gid);
 		printf("  -U a:b:c       user namespace UID mapping (a: namespace UID, b: UID, c: count)\n");
@@ -379,7 +451,10 @@ int main(int argc, char *argv[])
 		printf("  -x list        namespaces to create (default: cimptu)\n");
 		printf("  -j Xn          enter another process' namespace (X: NS type, n: process PID)\n");
 		printf("\n");
-		printf("Namespace types: c cgroup, i ipc, n net, m mnt, p pid, t time, U user, u uts\n");
+		printf("Namespaces (-x and -j):\n");
+		printf("    c=cgroup, i=ipc, n=net, m=mnt, p=pid, t=time, U=user, u=uts\n");
+		printf("Mount flags (the default is ro, nosuid, noexec, nodev, noatime):\n");
+		printf("    w=rw, s=suid, x=exec, d=dev, a=atime, r=relatime, h=sync, b=bind, L=loop\n");
 		return 0;
 	}
 	/* unshare namespace flags */
@@ -445,25 +520,17 @@ int main(int argc, char *argv[])
 	/* make FS private */
 	if (mount("none", "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0)
 		die("mount / failed");
-	if (base_dirs[1] == NULL) {
-		if (mount(base, base, NULL, MS_BIND | MS_NOSUID, NULL) < 0)
-			die("mount base failed");
-	} else {
-		char opt[2048];
-		snprintf(opt, sizeof(opt), "lowerdir=%s,upperdir=%s,workdir=%s",
-			base_dirs[1], base, base_dirs[2]);
-		if (mount("cell-overlay", base, "overlay", MS_NOSUID, opt) < 0)
-			die("mount base overlay failed");
-	}
-	if (chdir(base) < 0)
+	if (mount(base[0], base[0], NULL, MS_BIND | MS_NOSUID, NULL) < 0)
+		die("mount base failed");
+	if (chdir(base[0]) < 0)
 		die("chdir base failed");
 	/* home directory */
-	mount("foe", "foe", NULL, rwmnt_flags, NULL);
-	/* ro/rw bind mounts */
+	mount("foe", "foe", NULL, mount_flags("wbx"), NULL);
+	/* mounts */
 	for (i = 0; i < mnt_n; i++) {
-		int flags = mnt_rw[i] ? rwmnt_flags : romnt_flags;
-		if (mount(mnt[i][0], mnt[i][1], NULL, flags, NULL) < 0)
-			die("mount failed for %s:%s", mnt[i][0], mnt[i][1]);
+		mount_full(mnt[i][0], mnt[i][1], mnt[i][2], mnt[i][3], mnt[i][4]);
+		if (!strcmp(".", mnt[i][1]) && chdir(base[0]) < 0)
+			die("chdir base failed");
 	}
 	/* mount /dev */
 	if (mkdev && mount("cell-dev", "dev", "tmpfs",
@@ -542,7 +609,7 @@ int main(int argc, char *argv[])
 		die("pivot_root failed");
 	if (umount2(".", MNT_DETACH) < 0)
 		die("umount2 root failed");
-	mount("/", "/", NULL, base_flags | MS_REMOUNT, NULL);
+	mount("/", "/", NULL, mount_flags(base[1]) | MS_REMOUNT | MS_BIND, NULL);
 	if ((cell_pid = fork()) < 0)
 		die("fork failed");
 	if (cell_pid == 0) {

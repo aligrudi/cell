@@ -34,18 +34,22 @@ arguments.
   Mount's sandbox root in read-only mode.
 -R /data/rootfs
   Mounts sandbox root in read-write mode.
--R /data/rootfs.updates:/data/rootfs:/data/rootfs.tmp
-  Mounts an overlay filesystem for sandbox root.
+-r /data/rootfs -m /data/root.iso:.:iso9660:Lx:
+  Mounts an ISO as sandbox root.
+-R /data/rootfs -m /data/root.iso:.:iso9660:Lx: -m none:.:overlay:xw:lowerdir=.,upperdir=/data/rootfs.mod,workdir=/data/rootfs.tmp
+  Mounts an overlay filesystem on an ISO for sandbox root.
 -m /data/bin:bin
   Mounts hosts' /data/bin on sandbox's /bin in read-only mode.
 -M /data/logs:var/log
   Mounts hosts' /data/logs on sandbox's /var/log in read-write mode.
 -M home:home
   Changes sandbox's /home directly to be read-write (if root is read-only).
--d/dev/input
-  Creates all devices in host's /dev/input in sandbox's /dev/input.
 -tsize=512m,nr_inodes=16k,mode=777
   Mounts tmpfs on sandbox's /tmp with the given options.
+-m none:tmp:ramfs:wx:size=512m,nr_inodes=16k,mode=777
+  As the previous example.
+-d/dev/input
+  Creates all devices in host's /dev/input in sandbox's /dev/input.
 -sp
   Mounts sandbox's /proc with no options (omits subset=pid; necessary for ALSA).
 -lp10 -lc1000
