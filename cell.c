@@ -135,6 +135,7 @@ static int cgroup_limit(char *dir, int pid, char **opts)
 				if (opts[i][strlen(ctls[j])] == '.')
 					mark[j] = 1;
 	}
+	ctl[0] = '\0';
 	for (i = 0; i < LEN(ctls); i++) {
 		if (mark[i]) {
 			strcat(ctl, " +");
