@@ -43,8 +43,11 @@ echo '#!/bin/sh' >$root.sh
 if test -z "$lower"; then
 	echo "base=\"$root\"" >>$root.sh
 else
-	echo "base=\"$root:$lower:$root.tmp\"" >>$root.sh
+	echo "base=\"$lower\"" >>$root.sh
+fi
+if test -n "$lower"; then
+	echo "over=\"-m cell-overlay:.:overlay:wx:lowerdir=.,upperdir=$root,workdir=$root.tmp\"" >>$root.sh
 fi
 echo "root=\"\${ROOT+ -R\$base -c00405fb -u0 -g0}\"" >>$root.sh
-echo "exec $CELL -r\$base $CELLOPTS \$root \"\$@\"" >>$root.sh
+echo "exec $CELL -r\$base \$over -mfoe:foe::wbx $CELLOPTS \$root \"\$@\"" >>$root.sh
 chmod 700 $root.sh
