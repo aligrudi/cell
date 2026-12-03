@@ -1,7 +1,7 @@
 CELL: A SMALL LINUX SANDBOX
 ===========================
 
-Cell is a small sandbox using Linux namespaces.  For a list of
+Cell is a small sandbox using Linux namespaces.  For the list of
 available options, invoke cell without any arguments.
 
 HELPER SCRIPTS
@@ -35,7 +35,7 @@ arguments.
 -R /data/rootfs
   Mounts sandbox root in read-write mode.
 -r /data/rootfs -m /data/root.iso:.:iso9660:Lx:
-  Mounts an ISO as sandbox root.
+  Mounts an ISO as sandbox root; the L flag implies using a loopback device.
 -R /data/rootfs -m /data/root.iso:.:iso9660:Lx: -m none:.:overlay:xw:lowerdir=.,upperdir=/data/rootfs.mod,workdir=/data/rootfs.tmp
   Mounts an overlay filesystem on an ISO for sandbox root.
 -m /data/bin:bin
