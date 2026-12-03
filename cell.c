@@ -262,14 +262,40 @@ static void mount_full(char *src, char *dst, char *type, char *flags_s, char *op
 	unsigned long flags = mount_flags(flags_s ? flags_s : "") | (type ? 0 : MS_BIND);
 	int o_loop = flags_s && !!strchr(flags_s, 'L');
 	int o_mkdir = flags_s && !!strchr(flags_s, 'M');
-	if (o_mkdir)
+	if (o_mkdir) {
+		char dir[1024];
+		int i;
+		for (i = 0; i < sizeof(dir) - 1 && dst[i]; i++) {
+			if (i > 1 && dst[i] == '/')
+				mkdir(dst, 0755);
+			dir[i] = dst[i];
+			dir[i + 1] = '\0';
+		}
 		mkdir(dst, 0755);
+	}
 	if (o_loop) {
 		mount_loop(src, dst, type, flags, opts);
-		return;
-	}
-	if (mount(src, dst, type ? type : "", flags, opts) < 0)
+	} else if (mount(src, dst, type ? type : "", flags, opts) < 0) {
 		die("failed to mount %s", dst);
+	}
+}
+
+static int mount_find(char *mnt[][5], int mnt_n, char *dst)
+{
+	int i;
+	for (i = 0; i < mnt_n; i++)
+		if (mnt[i][1] && !strcmp(dst, mnt[i][1]))
+			return i;
+	return -1;
+}
+
+static void mount_new(char *mnt[5], char *src, char *dst, char *type, char *flags, char *opts)
+{
+	mnt[0] = src;
+	mnt[1] = dst;
+	mnt[2] = type;
+	mnt[3] = flags;
+	mnt[4] = opts;
 }
 
 static int cell_pid;
@@ -294,14 +320,7 @@ int main(int argc, char *argv[])
 	char *cgrp[32];
 	int rlim_n = 0;
 	int audio = 0, vgafb = 0, kvm = 0, video = 0;
-	char *mktmp = NULL;
-	char *mkrun = NULL;
-	char *mkshm = NULL;
 	char *mkproc = "subset=pid";
-	char *mkdev = "size=64k,nr_inodes=64,mode=755";
-	char *mkdevfs = NULL;
-	char *mksys = NULL;
-	char *mkcgroup = NULL;
 	char *hostname = "localhost";
 	char *cwd = NULL;
 	int uid = 99, gid = 99;
@@ -360,16 +379,25 @@ int main(int argc, char *argv[])
 			env_set(cenv, LEN(cenv), argv[i][2] ? argv[i] + 2 : argv[++i]);
 			break;
 		case 't':
-			mktmp = argv[i][2] ? argv[i] + 2 : "size=256m,nr_inodes=4k,mode=777";
+			if (mnt_n == NMNT)
+				die_nosys("reached -m limit");
+			mount_new(mnt[mnt_n++], "tmp", "tmp", "tmpfs", "wx",
+				argv[i][2] ? argv[i] + 2 : "size=256m,nr_inodes=4k,mode=777");
 			break;
 		case 'i':
 			init_base[0] = argv[i][2] ? argv[i] + 2 : argv[++i];
 			break;
 		case 'd':
+			if (mnt_n == NMNT)
+				die_nosys("reached -m limit");
 			if (argv[i][2] == 'm')
-				mkdev = argv[i] + 3;
+				mount_new(mnt[mnt_n++], "dev", "dev", "tmpfs", "wd", argv[i] + 3);
 			if (argv[i][2] == 'M')
-				mkdevfs = argv[i] + 3;
+				mount_new(mnt[mnt_n++], "dev", "dev", "devtmpfs", "wd", argv[i] + 3);
+			if (argv[i][2] == 's')
+				mount_new(mnt[mnt_n++], "shm", "dev/shm", "tmpfs", "wxM", argv[i] + 3);
+			if (argv[i][2] == 'r')
+				mount_new(mnt[mnt_n++], "run", "run", "tmpfs", "wx", argv[i] + 3);
 			if (argv[i][2] == '/' && devcp_n < LEN(devcp))
 				devcp[devcp_n++] = argv[i] + 2;
 			if (argv[i][2] == 'a')
@@ -380,18 +408,16 @@ int main(int argc, char *argv[])
 				vgafb = 1;
 			if (argv[i][2] == 'k')
 				kvm = 1;
-			if (argv[i][2] == 's')
-				mkshm = argv[i][3] ? argv[i] + 3 : "size=256m,nr_inodes=4k,mode=777";
-			if (argv[i][2] == 'r')
-				mkrun = argv[i][3] ? argv[i] + 3 : "size=256m,nr_inodes=4k,mode=777";
 			break;
 		case 's':
+			if (mnt_n == NMNT)
+				die_nosys("reached -m limit");
 			if (argv[i][2] == 'g')
-				mkcgroup = argv[i] + 3;
+				mount_new(mnt[mnt_n++], "cgroup", "sys/fs/cgroup", "cgroup2", "wM", argv[i] + 3);
+			if (argv[i][2] == 'm')
+				mount_new(mnt[mnt_n++], "sys", "sys", "sysfs", "w", argv[i] + 3);
 			if (argv[i][2] == 'p')
 				mkproc = argv[i] + 3;
-			if (argv[i][2] == 'm')
-				mksys = argv[i] + 3;
 			break;
 		case 'w':
 			cwd = argv[i][2] ? argv[i] + 2 : argv[++i];
@@ -457,6 +483,12 @@ int main(int argc, char *argv[])
 		printf("    w=rw, s=suid, x=exec, d=dev, a=atime, r=relatime, h=sync, b=bind, L=loop\n");
 		return 0;
 	}
+	/* the default file systems for /dev and /dev/pts */
+	if (mount_find(mnt, mnt_n, "dev") < 0 && mnt_n < NMNT)
+		mount_new(mnt[mnt_n++], "dev", "dev", "tmpfs", "wd",
+			"size=64k,nr_inodes=64,mode=755");
+	if (mount_find(mnt, mnt_n, "dev/pts") < 0 && mnt_n < NMNT)
+		mount_new(mnt[mnt_n++], "pts", "dev/pts", "devpts", "wdM", NULL);
 	/* unshare namespace flags */
 	for (i = 0; cln_list[i]; i++)
 		cln_flags |= ns_flag[(unsigned char) cln_list[i]];
@@ -523,19 +555,13 @@ int main(int argc, char *argv[])
 	if (mount(base[0], base[0], NULL, MS_BIND | MS_NOSUID, NULL) < 0)
 		die("mount base failed");
 	if (chdir(base[0]) < 0)
-		die("chdir base failed");
-	/* home directory */
-	mount("foe", "foe", NULL, mount_flags("wbx"), NULL);
+		die("chdir root failed");
 	/* mounts */
 	for (i = 0; i < mnt_n; i++) {
 		mount_full(mnt[i][0], mnt[i][1], mnt[i][2], mnt[i][3], mnt[i][4]);
 		if (!strcmp(".", mnt[i][1]) && chdir(base[0]) < 0)
-			die("chdir base failed");
+			die("chdir root failed");
 	}
-	/* mount /dev */
-	if (mkdev && mount("cell-dev", "dev", "tmpfs",
-			MS_NOSUID | MS_NOEXEC | MS_NOATIME, mkdev) < 0)
-		die("mount dev failed");
 	umask(0);
 	/* base devices */
 	mknod("dev/null", S_IFCHR | 0666, makedev(1, 3));
@@ -543,8 +569,6 @@ int main(int argc, char *argv[])
 	mknod("dev/full", S_IFCHR | 0666, makedev(1, 7));
 	mknod("dev/random", S_IFCHR | 0666, makedev(1, 8));
 	mknod("dev/urandom", S_IFCHR | 0666, makedev(1, 9));
-	mkdir("dev/pts", 0755);
-	mount("cell-pty", "dev/pts", "devpts", MS_NOSUID | MS_NOEXEC | MS_NOATIME, NULL);
 	mknod("dev/ptmx", S_IFCHR | 0666, makedev(5, 2));
 	mknod("dev/tty", S_IFCHR | 0666, makedev(5, 0));
 	mkdir("dev/net", 0755);
@@ -577,30 +601,6 @@ int main(int argc, char *argv[])
 	for (i = 0; i < devcp_n; i++)
 		if (devcp[i][0])
 			dupnod(devcp[i], 0666);
-	/* mount /dev and /sys */
-	if (mkdevfs)
-		mount("cell-dev", "dev", "devtmpfs",
-			MS_NOSUID | MS_NOEXEC | MS_NOATIME, mkdevfs);
-	if (mksys)
-		mount("cell-sys", "sys", "sysfs", MS_NOSUID | MS_NOEXEC | MS_NOATIME, mksys);
-	if (mkcgroup) {
-		mkdir("sys/fs", 0755);
-		mkdir("sys/fs/cgroup", 0755);
-		mount("cell-cgroup", "sys/fs/cgroup", "cgroup2",
-			MS_NOSUID | MS_NOEXEC | MS_NOATIME, mkcgroup);
-	}
-	/* mount /tmp */
-	if (mktmp && mount("cell-tmp", "tmp", "tmpfs",
-			MS_NOSUID | MS_NODEV | MS_NOATIME, mktmp) < 0)
-		die("mount /tmp failed");
-	if (mkshm)
-		mkdir("dev/shm", 0777);
-	if (mkshm && mount("cell-shm", "dev/shm", "tmpfs",
-			MS_NOSUID | MS_NODEV | MS_NOATIME, mkshm) < 0)
-		die("mount /dev/shm failed");
-	if (mkrun && mount("cell-run", "run", "tmpfs",
-			MS_NOSUID | MS_NODEV | MS_NOATIME, mkrun) < 0)
-		die("mount /run failed");
 	/* set cgroup limits */
 	if (cgrp[0] && cgroup_limit(cgrp[0], getpid(), cgrp + 1) != 0)
 		die("cannot set cgroup limits");
@@ -615,7 +615,7 @@ int main(int argc, char *argv[])
 	if (cell_pid == 0) {
 		char *cell_path = NULL;
 		gid_t groups[] = {gid};
-		if (mount("none", "proc", "proc", 0, mkproc) < 0)
+		if (mount("proc", "proc", "proc", 0, mkproc) < 0)
 			die("mount proc failed");
 		if (setgroups(1, groups) < 0 && !umap)
 			die("setgroups failed");
