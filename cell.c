@@ -331,6 +331,7 @@ int main(int argc, char *argv[])
 	char *cln_list = "cimptu";
 	unsigned long cln_flags = 0;
 	unsigned long cap = 0, caparg;
+	char *arg;
 	int i;
 	for (i = 1; i < argc && argv[i][0] == '-'; i++) {
 		int o = argv[i][1];
@@ -388,36 +389,38 @@ int main(int argc, char *argv[])
 			init_base[0] = argv[i][2] ? argv[i] + 2 : argv[++i];
 			break;
 		case 'd':
+			arg = argv[i][2] ? argv[i] + 2 : argv[++i];
 			if (mnt_n == NMNT)
 				die_nosys("reached -m limit");
-			if (argv[i][2] == 'm')
-				mount_new(mnt[mnt_n++], "dev", "dev", "tmpfs", "wd", argv[i] + 3);
-			if (argv[i][2] == 'M')
-				mount_new(mnt[mnt_n++], "dev", "dev", "devtmpfs", "wd", argv[i] + 3);
-			if (argv[i][2] == 's')
-				mount_new(mnt[mnt_n++], "shm", "dev/shm", "tmpfs", "wxM", argv[i] + 3);
-			if (argv[i][2] == 'r')
-				mount_new(mnt[mnt_n++], "run", "run", "tmpfs", "wx", argv[i] + 3);
-			if (argv[i][2] == '/' && devcp_n < LEN(devcp))
-				devcp[devcp_n++] = argv[i] + 2;
-			if (argv[i][2] == 'a')
+			if (arg[0] == 'm')
+				mount_new(mnt[mnt_n++], "dev", "dev", "tmpfs", "wd", arg + 1);
+			if (arg[0] == 'M')
+				mount_new(mnt[mnt_n++], "dev", "dev", "devtmpfs", "wd", arg + 1);
+			if (arg[0] == 's')
+				mount_new(mnt[mnt_n++], "shm", "dev/shm", "tmpfs", "wxM", arg + 1);
+			if (arg[0] == 'r')
+				mount_new(mnt[mnt_n++], "run", "run", "tmpfs", "wx", arg + 1);
+			if (arg[0] == '/' && devcp_n < LEN(devcp))
+				devcp[devcp_n++] = arg;
+			if (arg[0] == 'a')
 				audio = 1;
-			if (argv[i][2] == 'v')
+			if (arg[0] == 'v')
 				video = 1;
-			if (argv[i][2] == 'f')
+			if (arg[0] == 'f')
 				vgafb = 1;
-			if (argv[i][2] == 'k')
+			if (arg[0] == 'k')
 				kvm = 1;
 			break;
 		case 's':
+			arg = argv[i][2] ? argv[i] + 2 : argv[++i];
 			if (mnt_n == NMNT)
 				die_nosys("reached -m limit");
-			if (argv[i][2] == 'g')
-				mount_new(mnt[mnt_n++], "cgroup", "sys/fs/cgroup", "cgroup2", "wM", argv[i] + 3);
-			if (argv[i][2] == 'm')
-				mount_new(mnt[mnt_n++], "sys", "sys", "sysfs", "w", argv[i] + 3);
-			if (argv[i][2] == 'p')
-				mkproc = argv[i] + 3;
+			if (arg[0] == 'g')
+				mount_new(mnt[mnt_n++], "cgroup", "sys/fs/cgroup", "cgroup2", "wM", arg + 1);
+			if (arg[0] == 'm')
+				mount_new(mnt[mnt_n++], "sys", "sys", "sysfs", "w", arg + 1);
+			if (arg[0] == 'p')
+				mkproc = arg + 1;
 			break;
 		case 'w':
 			cwd = argv[i][2] ? argv[i] + 2 : argv[++i];
@@ -453,19 +456,8 @@ int main(int argc, char *argv[])
 		printf("  -G a:b:c       user namespace GID mapping (a: namespace GID, b: GID, c: count)\n");
 		printf("  -i str         set the default init (can also be used to specify a sandbox ID)\n");
 		printf("  -e E=V         set an environment variable\n");
-		printf("  -t[opts]       mount tmpfs on /tmp\n");
-		printf("  -sm[opts]      mount /sys\n");
-		printf("  -sg[opts]      mount cgroup2 filesystem in /sys/fs/cgroup\n");
-		printf("  -sp[opts]      mount /proc (mounted by default, %s)\n", mkproc);
-		printf("  -dm[opts]      mount tmpfs on /dev (mounted by default)\n");
-		printf("  -dM[opts]      mount devtmpfs on /dev (unsafe)\n");
-		printf("  -ds[opts]      mount tmpfs on /dev/shm\n");
-		printf("  -dr[opts]      mount tmpfs on /run\n");
-		printf("  -d/dev/name    create a copy of /dev/name\n");
-		printf("  -da            create audio devices\n");
-		printf("  -dv            create video capture devices\n");
-		printf("  -df            create framebuffer devices\n");
-		printf("  -dk            create kvm device\n");
+		printf("  -s p[opts]     mount /proc (mounted by default with %s)\n", mkproc);
+		printf("  -d /dev/name   create a copy of /dev/name in sandbox's /dev\n");
 		printf("  -l Xn          resource limits (p: nproc, f: nofiles, d: data, c: core; e.g. -lp10)\n");
 		printf("  -L /grp,key=n  cgroup v2 limits (i.e., -L/sys/fs/cgroup/foe,memory.max=1000000)\n");
 		printf("  -H hostname    set hostname (\"\" to use host's)\n");
@@ -477,10 +469,23 @@ int main(int argc, char *argv[])
 		printf("  -x list        namespaces to create (default: cimptu)\n");
 		printf("  -j Xn          enter another process' namespace (X: NS type, n: process PID)\n");
 		printf("\n");
+		printf("Helper options:\n");
+		printf("  -t[opts]       -m tmp:tmp:tmpfs:wx:opts\n");
+		printf("  -sm[opts]      -m sys:sys:sysfs:w:opts\n");
+		printf("  -sg[opts]      -m cgroup:/sys/fs/cgroup:cgroup2:wM:opts\n");
+		printf("  -dm[opts]      -m dev:dev:tmpfs:wd:opts\n");
+		printf("  -dM[opts]      -m dev:dev:devtmpfs:wd:opts\n");
+		printf("  -ds[opts]      -m shm:dev/shm:tmpfs:wxM:opts\n");
+		printf("  -dr[opts]      -m run:run:tmpfs:wx:opts\n");
+		printf("  -da            -d /dev/mixer1 -d /dev/dsp1 -d /dev/snd\n");
+		printf("  -dv            -d /dev/video1 -d /dev/media0\n");
+		printf("  -df            -d /dev/fb0\n");
+		printf("  -dk            -d /dev/kvm\n");
+		printf("\n");
 		printf("Namespaces (-x and -j):\n");
 		printf("    c=cgroup, i=ipc, n=net, m=mnt, p=pid, t=time, U=user, u=uts\n");
 		printf("Mount flags (the default is ro, nosuid, noexec, nodev, noatime):\n");
-		printf("    w=rw, s=suid, x=exec, d=dev, a=atime, r=relatime, h=sync, b=bind, L=loop\n");
+		printf("    w=rw, s=suid, x=exec, d=dev, a=atime, r=relatime, h=sync, b=bind, L=loop, M=mkdir\n");
 		return 0;
 	}
 	/* the default file systems for /dev and /dev/pts */
