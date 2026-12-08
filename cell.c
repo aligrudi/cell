@@ -231,7 +231,7 @@ static int mount_flags(char *flags_s)
 	return flags;
 }
 
-static void mount_loop(char *src, char *dst, char *fs, int flags, char *opts)
+static void mount_loop(char *src, char *dst, char *fs, unsigned long flags, char *opts)
 {
 	char loop[32];
 	int cfd, lfd, fd;
@@ -262,8 +262,10 @@ static void mount_full(char *src, char *dst, char *type, char *flags_s, char *op
 {
 	unsigned long flags = mount_flags(flags_s ? flags_s : "") | (type ? 0 : MS_BIND);
 	int o_loop = flags_s && !!strchr(flags_s, 'L');
-	int o_mkdir = flags_s && !!strchr(flags_s, 'M');
-	if (o_mkdir) {
+	int o_make = flags_s && !!strchr(flags_s, 'M');
+	int o_file = flags_s && !!strchr(flags_s, 'F');
+	int o_ignore = flags_s && !!strchr(flags_s, 'I');
+	if (o_make) {
 		char dir[1024];
 		int i;
 		for (i = 0; i < sizeof(dir) - 1 && dst[i]; i++) {
@@ -272,11 +274,14 @@ static void mount_full(char *src, char *dst, char *type, char *flags_s, char *op
 			dir[i] = dst[i];
 			dir[i + 1] = '\0';
 		}
-		mkdir(dst, 0755);
+		if (o_file)
+			close(open(dst, O_WRONLY | O_CREAT, 0755));
+		else
+			mkdir(dst, 0755);
 	}
 	if (o_loop) {
 		mount_loop(src, dst, type, flags, opts);
-	} else if (mount(src, dst, type ? type : "", flags, opts) < 0) {
+	} else if (mount(src, dst, type ? type : "", flags, opts) < 0 && !o_ignore) {
 		die("failed to mount %s", dst);
 	}
 }
