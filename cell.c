@@ -270,7 +270,7 @@ static void mount_full(char *src, char *dst, char *type, char *flags_s, char *op
 		int i;
 		for (i = 0; i < sizeof(dir) - 1 && dst[i]; i++) {
 			if (i > 1 && dst[i] == '/')
-				mkdir(dst, 0755);
+				mkdir(dir, 0755);
 			dir[i] = dst[i];
 			dir[i + 1] = '\0';
 		}
