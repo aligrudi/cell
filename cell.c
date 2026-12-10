@@ -491,7 +491,8 @@ int main(int argc, char *argv[])
 		printf("Namespaces (-x and -j):\n");
 		printf("    c=cgroup, i=ipc, n=net, m=mnt, p=pid, t=time, U=user, u=uts\n");
 		printf("Mount flags (the default is ro, nosuid, noexec, nodev, noatime):\n");
-		printf("    w=rw, s=suid, x=exec, d=dev, a=atime, r=relatime, h=sync, b=bind, L=loop, M=mkdir\n");
+		printf("    w=rw, s=suid, x=exec, d=dev, a=atime, r=relatime, h=sync, b=bind,\n");
+		printf("    L=loopback, M=mkdir, F=file (with M), I=ignore failure (with b)\n");
 		return 0;
 	}
 	/* the default file systems for /dev and /dev/pts */
